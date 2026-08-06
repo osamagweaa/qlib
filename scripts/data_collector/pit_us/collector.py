@@ -257,8 +257,13 @@ class Run:
         symbol_file: str = "",
         user_agent: str = DEFAULT_USER_AGENT,
         limit_nums: Optional[int] = None,
+        overwrite: bool = False,
     ) -> None:
         """Download raw companyfacts JSON for each symbol.
+
+        Resumes by default: a symbol whose JSON is already present is skipped,
+        so an interrupted universe-wide run picks up where it stopped instead
+        of re-fetching everything.
 
         Args:
             source_dir: Where raw ``<TICKER>.json`` files are written.
@@ -267,6 +272,7 @@ class Run:
                 to ``symbols``).
             user_agent: SEC requires a descriptive UA with contact details.
             limit_nums: Cap the number of symbols, for a quick trial.
+            overwrite: Re-download symbols already on disk.
         """
         source = Path(source_dir).expanduser()
         source.mkdir(parents=True, exist_ok=True)
@@ -281,25 +287,44 @@ class Run:
         logger.info(f"Resolving {len(tickers)} ticker(s) to CIK…")
         ticker_map = load_ticker_map(client)
 
-        ok, missing = 0, []
-        for ticker in tickers:
-            cik = ticker_map.get(ticker.upper())
+        ok, skipped, missing = 0, 0, []
+        for position, ticker in enumerate(tickers, start=1):
+            ticker = ticker.upper()
+            out_path = source / f"{ticker}.json"
+            if out_path.exists() and not overwrite:
+                skipped += 1
+                continue
+
+            cik = ticker_map.get(ticker)
             if cik is None:
+                # Common and expected for delisted names: SEC's ticker map
+                # lists current registrants only, so a company acquired in
+                # 2015 will not resolve. Recorded, not treated as an error.
                 missing.append(ticker)
                 continue
             payload = client.get_json(SEC_COMPANYFACTS_URL.format(cik=cik))
             if payload is None:
                 missing.append(ticker)
                 continue
-            (source / f"{ticker.upper()}.json").write_text(
-                json.dumps(payload), encoding="utf-8"
-            )
+            out_path.write_text(json.dumps(payload), encoding="utf-8")
             ok += 1
-            logger.info(f"{ticker.upper()}: downloaded (CIK {cik})")
+            if position % 25 == 0 or position == len(tickers):
+                logger.info(
+                    f"[{position}/{len(tickers)}] downloaded={ok} "
+                    f"skipped={skipped} unresolved={len(missing)}"
+                )
 
-        logger.info(f"Downloaded {ok}/{len(tickers)} to {source}")
+        logger.info(
+            f"Done: {ok} downloaded, {skipped} already present, "
+            f"{len(missing)} unresolved -> {source}"
+        )
         if missing:
-            logger.warning(f"No SEC XBRL data for: {', '.join(missing)}")
+            preview = ", ".join(missing[:20])
+            more = f" (+{len(missing) - 20} more)" if len(missing) > 20 else ""
+            logger.warning(f"No SEC XBRL data for: {preview}{more}")
+            (source.parent / "unresolved.txt").write_text(
+                "\n".join(missing), encoding="utf-8"
+            )
 
     def normalize_data(
         self,
