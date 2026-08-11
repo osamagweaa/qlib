@@ -75,15 +75,63 @@ python scripts/dump_pit.py \
 > `--data_path` fails with *"received no value for the required argument:
 > self"*.
 
-**4. Query**
+**4. Add price data**
+
+PIT fundamentals alone are not queryable: the `P()` operator walks a trading
+calendar, so a price dataset must exist in the same `qlib_dir`.
+
+```bash
+python scripts/get_data.py qlib_data \
+    --target_dir ~/.qlib/qlib_data/us_data --interval 1d --region us
+```
+
+Then move the PIT tree in beside it:
+
+```bash
+cp -r <your_pit_qlib_dir>/financial ~/.qlib/qlib_data/us_data/financial
+```
+
+> **The prepared US price dataset ends 2020-11-10.** It covers 8,994 symbols
+> from 1999-12-31, including delisted names, but it is not maintained to the
+> present. Fundamentals collected here run to the current quarter, so the
+> usable overlap is roughly **2009 → 2020-11**. That is a serviceable research
+> window and useless for live trading. For current prices, run
+> `scripts/data_collector/yahoo` yourself and dump with `dump_bin.py`.
+
+**5. Validate**
+
+```bash
+python scripts/data_collector/pit_us/validate.py --qlib_dir ~/.qlib/qlib_data/us_data
+```
+
+Exits non-zero if any period is visible before its filing date.
+
+**6. Query**
 
 ```python
 import qlib
 from qlib.data import D
 
 qlib.init(provider_uri="~/.qlib/qlib_data/us_data", region="us")
-D.features(["NVDA"], ["P($$netincome_q)", "P($$revenue_q)"],
-           start_time="2023-05-01", end_time="2023-06-30")
+D.features(["NVDA"], ["$close", "P($$netincome_q)", "P($$equity_q)"],
+           start_time="2020-08-14", end_time="2020-08-25")
+```
+
+```
+                       $close  P($$netincome_q)  P($$equity_q)
+NVDA 2020-08-18    136.291779       917000000.0   1.309900e+10
+     2020-08-19    134.932831       622000000.0   1.391400e+10
+```
+
+NVDA filed its Q2 FY2021 10-Q on 2020-08-19 — its only filing that month —
+and the data steps exactly there, not on the 2020-07-26 period end. That
+single-row transition is the whole point of the database.
+
+Derived factors compose normally, and stay point-in-time:
+
+```python
+D.features(["NVDA", "AAPL", "MSFT"], ["P($$netincome_q)/P($$equity_q)"],
+           start_time="2020-10-01", end_time="2020-10-06")
 ```
 
 The `P()` operator is required — it collapses `<period, value>` data to
