@@ -100,6 +100,29 @@ DEFAULT_FIELDS: Dict[str, List[str]] = {
     "eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic"],
     "opincome": ["OperatingIncomeLoss"],
     "cashflowops": ["NetCashProvidedByUsedInOperatingActivities"],
+    # Added for a broader factor search (value, quality, cash-conversion,
+    # working-capital families beyond the margin/leverage ratios above).
+    # Coverage surveyed across 636 downloaded companies before adding:
+    # shares 99%, capex 82%, receivables 80%, gross profit 52%, R&D 44%.
+    # The last two are genuinely sector-limited — a bank has no R&D line —
+    # not a collection bug, same shape as the existing low-coverage
+    # REVGROWTH field.
+    "shares": [
+        "CommonStockSharesOutstanding",
+        "WeightedAverageNumberOfSharesOutstandingBasic",
+        "CommonStockSharesIssued",
+    ],
+    "grossprofit": ["GrossProfit"],
+    "randd": ["ResearchAndDevelopmentExpense"],
+    "capex": [
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+        "PaymentsForCapitalImprovements",
+    ],
+    "receivables": [
+        "AccountsReceivableNetCurrent",
+        "ReceivablesNetCurrent",
+        "AccountsReceivableNetCurrentAndNoncurrent",
+    ],
 }
 
 # Duration facts (income, cash flow) carry start+end; a quarter is ~91 days.

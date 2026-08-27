@@ -150,6 +150,17 @@ raises, by design.
 | `eps` | `EarningsPerShareDiluted`, `EarningsPerShareBasic` |
 | `opincome` | `OperatingIncomeLoss` |
 | `cashflowops` | `NetCashProvidedByUsedInOperatingActivities` |
+| `shares` | `CommonStockSharesOutstanding`, `WeightedAverageNumberOfSharesOutstandingBasic`, `CommonStockSharesIssued` |
+| `grossprofit` | `GrossProfit` |
+| `randd` | `ResearchAndDevelopmentExpense` |
+| `capex` | `PaymentsToAcquirePropertyPlantAndEquipment`, `PaymentsForCapitalImprovements` |
+| `receivables` | `AccountsReceivableNetCurrent`, `ReceivablesNetCurrent`, `AccountsReceivableNetCurrentAndNoncurrent` |
+
+The last five were added for a broader factor search
+(`examples/us_pit_first_model.py`) and have lower, genuinely sector-limited
+coverage on a 633-symbol universe: `shares` 99%, `capex` 82%,
+`receivables` 80%, `grossprofit` 52%, `randd` 44% — a bank has no R&D line
+item to report, which is a real absence, not a collection failure.
 
 Fields are written **without** a frequency suffix — `dump_pit.py` appends
 `_q`/`_a` from `--interval`. Writing `netincome_q` yields
