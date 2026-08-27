@@ -31,7 +31,9 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
   Run against the 633-symbol dataset built from this collector: **0 leaks
   across 14,181 (symbol, field, period) checks**, 9,107 of them periods with
   at least one restatement. Exits non-zero on any leak, so a data build can
-  be gated on it.
+  be gated on it. Re-run after the field set grew (see below): **0 leaks
+  across 20,594 checks**, 12,792 with a restatement — the property held
+  after adding five more fields, not just for the original eight.
 
 - **First model on the dataset** (`examples/us_pit_first_model.py`).
   LightGBM + Alpha158, run two ways on a 591-symbol universe (591 = names
@@ -56,6 +58,27 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
   seeded number above is the one worth trusting and the earlier one
   wasn't. Full numbers, the normalisation bug that had to be fixed first,
   and the reproducibility fix are in the script's module docstring.
+
+- **Broadened the search on the same (still 2020-capped) dataset**: five
+  more PIT fields collected (`shares`, `grossprofit`, `randd`, `capex`,
+  `receivables` — see `scripts/data_collector/pit_us/README.md`), taking
+  the model's fundamental factor set from 11 to 16, plus a top-150/
+  bottom-150 long-short test alongside the original top-50/bottom-50.
+  Both new runs reproducible (seeded, `deterministic=True`, diffed
+  byte-identical across two runs each).
+
+  Two findings, both against the instinct a first read produces: **more
+  factors made the ranking worse, not better** (raw ICIR 0.714 → 0.551,
+  Rank ICIR 1.039 → 0.997, going from 11 to 16 fundamentals) — two of the
+  five additions have the weakest coverage in the set (44-52%), and the
+  net effect reads as noise added, not signal. Separately, **widening the
+  portfolio flips which arm wins**: baseline beats +pit at top-50 (Sharpe
+  0.99 vs 0.85) but +pit beats baseline at top-150 (Sharpe 0.96 vs 0.88) —
+  consistent with the standing hypothesis that these fundamentals sharpen
+  the middle of the ranking rather than the extremes, but not a clean win
+  either way, since baseline's top-50 Sharpe is still the best single
+  number across both tests. Full tables and the reasoning behind both
+  readings are in the script's module docstring.
 
 ### Fixed (upstream, documented rather than patched)
 
@@ -88,7 +111,7 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
   study needs.
 - The example model's per-factor importance is not currently recoverable —
   LightGBM's `feature_name()` returns synthetic `Column_N` labels rather
-  than the names passed to the data loader. Moot for the current result
-  (a wash has no "which factor drove it" to explain), but blocks digging
-  into whether any individual PIT factor is doing something the aggregate
-  result is hiding.
+  than the names passed to the data loader. No longer moot after the
+  broadened search: finding #1 above (more factors, worse ranking) is
+  exactly the kind of result this gap prevents digging into — there's no
+  way from here to tell which of the 16 fundamentals is actually hurting.

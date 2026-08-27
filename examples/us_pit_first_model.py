@@ -3,8 +3,10 @@
 Two runs, so the result is interpretable rather than just a number:
 
   baseline : Alpha158 price/volume features only
-  +pit     : Alpha158 plus fundamental factors built from the point-in-time
-             database (ROE, ROA, margins, leverage, earnings yield, growth)
+  +pit     : Alpha158 plus 16 fundamental factors built from the point-in-time
+             database — profitability (ROE, ROA, margins), leverage, cash
+             generation, value (book yield), investment (R&D intensity),
+             growth, and working-capital efficiency
 
 If the PIT features add nothing, that is worth knowing before building more
 on them. Both runs share the model, the split, and the universe, so the
@@ -25,24 +27,53 @@ copied to ``<provider_uri>/financial``) — see
 
 Recorded result (591-symbol universe, train 2010-2016, valid 2017-2018,
 test 2019-01-01..2020-11-06 — the last date the prepared US price dataset
-covers). Verified reproducible: two independent runs with a fixed seed and
-``deterministic=True`` produced byte-identical output.
+covers). Verified reproducible each pass: two independent runs with a fixed
+seed and ``deterministic=True`` produced byte-identical output.
+
+11-factor pass (superseded by the 16-factor result below, kept for the
+comparison that follows it):
 
                     ic       ric    icir      ann   sharpe       dd
     baseline  +0.00639  +0.00960  +0.671  +0.25591  +0.986  -0.36307
     +pit      +0.00664  +0.00881  +0.714  +0.22192  +0.941  -0.37192
 
-The result is a wash, not a win. Raw IC/ICIR improve modestly with the PIT
-features (+0.00025 IC, ICIR 0.671 -> 0.714); Rank IC/ICIR get modestly
-*worse* (-0.00079, ICIR 1.090 -> 1.039); the naive top-50/bottom-50
-long-short return, Sharpe, and drawdown are all worse with PIT too. On one
-468-day test window, that pattern of small moves in different directions
-across four related metrics is exactly what noise looks like — it does not
-support a claim that these fundamentals help, and it does not clearly show
-they hurt either. What it does show, reliably, is that this specific
-in-sample factor set through this specific model configuration produces a
-result close enough to the baseline that concluding anything from it would
-be overfitting to one number.
+16-factor pass (adds BOOKYIELD, GROSSMARGIN, RNDINTENSITY, FCFYIELD,
+ARTURNOVER — value, cost structure, investment, and working-capital
+factors the first 11 didn't cover):
+
+                    ic       ric    icir      ann50   sharpe50    dd50   ann150  sharpe150   dd150
+    baseline  +0.00639  +0.00960  +0.671  +0.25591    +0.986  -0.363  +0.16752    +0.881  -0.282
+    +pit      +0.00517  +0.00861  +0.551  +0.21836    +0.847  -0.381  +0.17721    +0.964  -0.273
+
+Two findings, and neither is the one a first read suggests:
+
+1. Broadening the factor set made things *worse*, not better. Going from 11
+   to 16 fundamentals dropped raw ICIR from 0.714 to 0.551 and Rank ICIR
+   from 1.039 to 0.997 (see the 11-factor table above) — more features did
+   not buy more signal on a fixed-size dataset, and two of the five new
+   factors have the weakest coverage in the set (GROSSMARGIN 52%,
+   RNDINTENSITY 44%). The natural reading is added noise, not added
+   information — worth remembering before reaching for "add more factors"
+   as a strategy.
+
+2. Widening the portfolio from top-50 to top-150 changes which arm wins.
+   At top-50, baseline beats +pit on every measure (ann 25.6% vs 21.8%,
+   Sharpe 0.99 vs 0.85). At top-150, +pit modestly beats baseline (ann
+   17.7% vs 16.8%, Sharpe 0.96 vs 0.88, better drawdown too) — consistent
+   with the standing hypothesis that the fundamentals sharpen the middle of
+   the ranking, which a top-50/bottom-50 split never touches. It is *not*
+   a clean win: baseline's top-50 Sharpe (0.99) is still the best single
+   number in the whole table. What this shows is a pattern worth re-testing
+   with more data, not a result to act on.
+
+On one 468-day test window, an effect that reverses sign depending on
+portfolio width and gets weaker as the factor set grows is exactly what
+noise looks like. This does not support a claim that these fundamentals
+help a cross-sectional model, and it doesn't rule it out either. What both
+passes show, reliably, is that neither the specific factor set nor the
+specific portfolio construction tried here produces a result strong enough
+to survive being tested two different ways — which is the point of testing
+it two different ways.
 
 Reaching a number worth trusting at all took two corrections, both left in
 the code because they are easy to reproduce by accident:
@@ -81,15 +112,22 @@ Known caveats, in order of how much they should discount the result above:
   every return figure shown.
 - LightGBM's ``feature_name()`` returns synthetic ``Column_N`` labels here
   rather than the names passed to the data loader, so per-factor importance
-  is not currently recoverable from this script.
+  is not currently recoverable from this script — with 16 candidate
+  fundamentals now in play, and finding #1 above suggesting some of them
+  are actively hurting, this is a real gap: there's no way from here to
+  tell which of the 16 to keep and which to drop.
 - The prepared US price dataset ends 2020-11-10. This is a research-window
-  result, not a claim about current markets.
+  result, not a claim about current markets, and every finding above needs
+  re-testing once real 2021+ data exists before it means anything about
+  how these features behave outside one COVID-shaped year.
 
-The natural next step is not to tune this further — it is to test whether
-the PIT features change anything on a portfolio construction that actually
-uses the middle of the ranking (e.g. top-150 or IC-weighted) rather than
-only the extremes a top-50/bottom-50 split trades, and to test across more
-than one regime before drawing any conclusion about these factors at all.
+Not yet tried: an IC-weighted portfolio (weight by rank rather than an
+in/out cutoff), which would use the entire ranking the way Rank IC itself
+does rather than approximating it with a top/bottom-k split; and per-factor
+ablation, to find out which of the 16 fundamentals is responsible for
+finding #1 rather than treating them as one block. Both are more useful
+next steps than testing a third portfolio width or a fourth factor
+combination on data that ends in 2020.
 """
 
 from __future__ import annotations
@@ -114,6 +152,25 @@ TEST = ("2019-01-01", "2020-11-06")
 # Fundamental factors from the PIT database. All are ratios or yields —
 # scale-free, so they are comparable across companies in a cross-sectional
 # model. Raw dollar amounts would just proxy for market cap.
+#
+# The last five (BOOKYIELD through ARTURNOVER) were added in a second pass,
+# once the "wash" result below made clear that 11 margin/leverage-style
+# factors weren't enough to draw any conclusion from. They cover factor
+# families the first set didn't touch at all: value relative to market
+# price (BOOKYIELD — the first factor here actually using $close together
+# with a fundamental, rather than only ratios of fundamentals to each
+# other), cost structure (GROSSMARGIN), investment (RNDINTENSITY), cash
+# conversion net of capex (FCFYIELD), and working-capital efficiency
+# (ARTURNOVER).
+#
+# Coverage on the 633-symbol universe: GROSSMARGIN 52%, RNDINTENSITY 44% —
+# both genuinely sector-limited (a bank has no R&D line item to report),
+# not a collection bug. `RobustZScoreNorm` runs before `Fillna(0)` in
+# build_handler, so a missing value is imputed as the population median
+# *after* normalisation, not as a raw zero — a non-disclosing bank reads
+# as "average gross margin" for that factor, not "zero gross margin".
+# Defensible, but worth being explicit about: it was already happening
+# silently for REVGROWTH's 17% coverage in the first pass.
 PIT_FIELDS = [
     "P($$netincome_q)/P($$equity_q)",  # ROE
     "P($$netincome_q)/P($$assets_q)",  # ROA
@@ -127,10 +184,17 @@ PIT_FIELDS = [
     # Growth: this quarter vs ~4 quarters ago (252 trading days).
     "P($$revenue_q)/Ref(P($$revenue_q), 252) - 1",
     "P($$netincome_q)/Ref(P($$netincome_q), 252) - 1",
+    # Second pass: value, cost structure, investment, cash, efficiency.
+    "P($$equity_q)/(P($$shares_q)*$close)",  # book yield (inverse P/B)
+    "P($$grossprofit_q)/P($$revenue_q)",  # gross margin
+    "P($$randd_q)/P($$revenue_q)",  # R&D intensity
+    "(P($$cashflowops_q)-P($$capex_q))/P($$assets_q)",  # FCF yield
+    "P($$revenue_q)/P($$receivables_q)",  # receivables turnover
 ]
 PIT_NAMES = [
     "ROE", "ROA", "NETMARGIN", "OPMARGIN", "LEVERAGE", "ASSETTURN",
     "CASHGEN", "EARNYIELD", "EQUITYRATIO", "REVGROWTH", "NIGROWTH",
+    "BOOKYIELD", "GROSSMARGIN", "RNDINTENSITY", "FCFYIELD", "ARTURNOVER",
 ]
 
 LGB_KWARGS = dict(
@@ -261,7 +325,11 @@ def long_short_return(pred: pd.DataFrame, label: pd.DataFrame, k: int = 50) -> p
     """Daily return of an equal-weight top-k minus bottom-k portfolio.
 
     Deliberately crude — no costs, no constraints. It answers "is there
-    anything here at all", not "what would this earn".
+    anything here at all", not "what would this earn". k=150 on a 591-name
+    universe trades roughly the top/bottom half; unlike k=50 it leaves only
+    a thin middle excluded, so it is a genuinely different test of whether
+    Rank IC gains (which score every name) translate into a tradeable
+    portfolio, not just a smaller version of the same one.
     """
     joined = pred.join(_flatten(label), how="inner").dropna()
     joined.columns = ["score", "label"]
@@ -273,6 +341,14 @@ def long_short_return(pred: pd.DataFrame, label: pd.DataFrame, k: int = 50) -> p
         return s["label"].head(k).mean() - s["label"].tail(k).mean()
 
     return joined.groupby(level="datetime").apply(one_day).dropna()
+
+
+def _portfolio_stats(daily: pd.Series) -> dict:
+    ann = daily.mean() * 252
+    sharpe = daily.mean() / daily.std() * np.sqrt(252) if daily.std() > 0 else 0.0
+    cum = (1 + daily).cumprod()
+    dd = (cum / cum.cummax() - 1).min()
+    return {"ann": ann, "sharpe": sharpe, "dd": dd, "cum": cum.iloc[-1] - 1}
 
 
 def run(universe: list, with_pit: bool) -> dict:
@@ -293,18 +369,18 @@ def run(universe: list, with_pit: bool) -> dict:
 
     stats = evaluate(pred, label, tag)
 
-    daily = long_short_return(pred, label, k=50)
-    ann = daily.mean() * 252
-    sharpe = daily.mean() / daily.std() * np.sqrt(252) if daily.std() > 0 else 0.0
-    cum = (1 + daily).cumprod()
-    dd = (cum / cum.cummax() - 1).min()
-    print("\n  long-short top50/bottom50, no costs:")
-    print(f"    annualised return : {ann:+.2%}")
-    print(f"    Sharpe            : {sharpe:+.2f}")
-    print(f"    max drawdown      : {dd:.2%}")
-    print(f"    total (cum)       : {cum.iloc[-1] - 1:+.2%}")
+    for k in (50, 150):
+        port = _portfolio_stats(long_short_return(pred, label, k=k))
+        print(f"\n  long-short top{k}/bottom{k}, no costs:")
+        print(f"    annualised return : {port['ann']:+.2%}")
+        print(f"    Sharpe            : {port['sharpe']:+.2f}")
+        print(f"    max drawdown      : {port['dd']:.2%}")
+        print(f"    total (cum)       : {port['cum']:+.2%}")
+        stats[f"ann{k}"] = port["ann"]
+        stats[f"sharpe{k}"] = port["sharpe"]
+        stats[f"dd{k}"] = port["dd"]
 
-    stats.update({"ann": ann, "sharpe": sharpe, "dd": dd, "tag": tag})
+    stats["tag"] = tag
     return stats
 
 
